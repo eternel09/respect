@@ -101,21 +101,43 @@ function buildClient() {
     },
   })
 
+  // Les gestionnaires ignorent les événements d'un client remplacé (relance
+  // par le garde-fou) : sinon un ancien client relancerait un second démarrage.
+  const current = () => c === client
+
   c.on('qr', async (qr) => {
+    if (!current()) return
     state = 'qr'
+    disarmWatchdog() // attendre qu'un humain scanne le QR est normal
     qrDataUri = await QRCode.toDataURL(qr, { margin: 1, width: 300 })
     console.log('[wa] QR de liaison prêt — à scanner depuis le back-office')
   })
-  c.on('authenticated', () => console.log('[wa] authentifié ✓'))
-  c.on('ready', () => { state = 'ready'; qrDataUri = null; console.log('[wa] connecté ✓') })
-  c.on('auth_failure', (m) => { state = 'auth_failure'; console.error('[wa] échec auth:', m) })
+  c.on('authenticated', () => {
+    if (!current()) return
+    console.log('[wa] authentifié ✓')
+    // whatsapp-web.js peut s'authentifier sans jamais émettre « ready » (erreur
+    // avalée pendant le chargement de ses utilitaires) : on relance si besoin.
+    armWatchdog(READY_TIMEOUT_MS, 'authentifié mais jamais prêt')
+  })
+  c.on('ready', () => {
+    if (!current()) return
+    state = 'ready'; qrDataUri = null; restarts = 0
+    disarmWatchdog()
+    console.log('[wa] connecté ✓')
+  })
+  c.on('auth_failure', (m) => {
+    if (!current()) return
+    state = 'auth_failure'; console.error('[wa] échec auth:', m)
+  })
   c.on('disconnected', async (reason) => {
+    if (!current()) return
+    disarmWatchdog()
     state = 'disconnected'
     qrDataUri = null
     console.warn('[wa] déconnecté:', reason, '— réinitialisation…')
     // Détruire proprement AVANT de recréer, sinon l'ancienne page Puppeteer
     // reste active et le prochain initialize() échoue ("binding already exists").
-    try { await c.destroy() } catch { /* déjà fermée */ }
+    await destroyClient(c)
     // LOGOUT = session invalidée côté WhatsApp : on purge le profil local pour
     // repartir sur une liaison propre (nouveau QR).
     if (reason === 'LOGOUT') {
@@ -127,11 +149,84 @@ function buildClient() {
   return c
 }
 
+// ── Garde-fou de démarrage ──────────────────────────────────
+// Sans lui, un démarrage bloqué (ni QR, ni « ready ») laissait le service en
+// « starting » indéfiniment : rien ne le relançait et la sonde Docker restait
+// verte. On relance le client (session conservée) avec un délai croissant.
+const START_TIMEOUT_MS = Number(process.env.WA_START_TIMEOUT_MS || 180000) // ni QR ni connexion
+const READY_TIMEOUT_MS = Number(process.env.WA_READY_TIMEOUT_MS || 120000) // authentifié → prêt
+let watchdog = null
+let restarts = 0
+let restarting = false
+let restartTimer = null
+
+function armWatchdog(ms, why) {
+  disarmWatchdog()
+  watchdog = setTimeout(() => restartClient(why), ms)
+}
+function disarmWatchdog() {
+  if (watchdog) clearTimeout(watchdog)
+  watchdog = null
+}
+
+// destroy() peut lui-même rester bloqué sur une page figée : délai maximal,
+// puis on tue Chromium pour libérer le profil (sinon « profile in use »).
+async function destroyClient(c) {
+  if (!c) return
+  const timeout = new Promise((r) => setTimeout(() => r('timeout'), 15000))
+  const res = await Promise.race([c.destroy().then(() => 'ok', () => 'error'), timeout])
+  if (res !== 'ok') {
+    try { c.pupBrowser?.process()?.kill('SIGKILL') } catch { /* déjà arrêté */ }
+  }
+}
+
+async function restartClient(why) {
+  if (restarting) return
+  restarting = true
+  disarmWatchdog()
+  const old = client
+  client = null // les gestionnaires de l'ancien client deviennent inertes
+  state = 'starting'
+  qrDataUri = null
+  // Diagnostic : où en était la page WhatsApp Web au moment du blocage ?
+  try {
+    const info = await Promise.race([
+      old?.pupPage?.evaluate(() => ({
+        socket: window.require?.('WAWebSocketModel')?.Socket?.state ?? null,
+        utils: typeof window.WWebJS !== 'undefined',
+      })),
+      new Promise((r) => setTimeout(() => r('page muette'), 5000)),
+    ])
+    console.warn('[wa] démarrage bloqué (' + why + ') — état de la page :', JSON.stringify(info))
+  } catch (e) {
+    console.warn('[wa] démarrage bloqué (' + why + ') — page illisible :', e?.message)
+  }
+  await destroyClient(old)
+  if (client !== null) return // un démarrage a été lancé entre-temps (déliaison)
+  const delay = Math.min(300000, 5000 * 2 ** restarts)
+  restarts++
+  console.warn(`[wa] relance n°${restarts} dans ${Math.round(delay / 1000)} s (session conservée)`)
+  restartTimer = setTimeout(startClient, delay)
+}
+
 function startClient() {
+  // Une relance programmée devient caduque (démarrage déjà demandé ailleurs,
+  // ex. déliaison du numéro) : jamais deux clients sur le même profil.
+  if (restartTimer) clearTimeout(restartTimer)
+  restartTimer = null
+  restarting = false
   // Purge les verrous Chromium résiduels d'une instance tuée avant de relancer.
   clearChromiumLocks('./.wwebjs_auth')
+  state = 'starting'
   client = buildClient()
-  client.initialize().catch((e) => { state = 'error'; logSendError('init', e) })
+  const c = client
+  armWatchdog(START_TIMEOUT_MS, 'ni QR ni connexion')
+  c.initialize().catch((e) => {
+    if (c !== client) return
+    logSendError('init', e)
+    // Échec d'initialisation : on retente au lieu de rester en « error ».
+    restartClient('échec du démarrage')
+  })
 }
 
 startClient()
