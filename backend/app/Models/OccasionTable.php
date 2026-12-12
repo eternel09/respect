@@ -16,6 +16,13 @@ class OccasionTable extends Model
 
     protected $casts = ['seats' => 'integer'];
 
+    /** Libellé normalisé pour le rapprochement (casse/espaces) ; null si vide. */
+    public static function keyOf(?string $label): ?string
+    {
+        $label = trim((string) $label);
+        return $label === '' ? null : mb_strtolower($label);
+    }
+
     public function occasion()
     {
         return $this->belongsTo(Occasion::class);

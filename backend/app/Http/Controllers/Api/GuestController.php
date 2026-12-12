@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\GuestResource;
 use App\Models\Guest;
 use App\Models\Occasion;
+use App\Models\OccasionTable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -98,8 +99,7 @@ class GuestController extends Controller
     /** Normalise un libellé de table pour le rapprochement (casse/espaces). */
     private function tableKey(?string $label): ?string
     {
-        $label = trim((string) $label);
-        return $label === '' ? null : mb_strtolower($label);
+        return OccasionTable::keyOf($label);
     }
 
     public function update(Request $request, Guest $guest): JsonResponse
