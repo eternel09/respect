@@ -97,7 +97,7 @@ class OccasionTableImportTest extends TestCase
 
         $other = Organization::factory()->create();
         $stranger = User::factory()->create(['organization_id' => $other->id, 'role' => 'admin']);
-        $this->import([['label' => 'X']], $stranger)->assertNotFound();
+        $this->import([['label' => 'X']], $stranger)->assertForbidden();
 
         // Agent d'événement : la gestion des tables ne fait pas partie de sa liste blanche.
         $agent = User::factory()->create([
