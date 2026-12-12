@@ -131,10 +131,25 @@ function startClient() {
   // Purge les verrous Chromium résiduels d'une instance tuée avant de relancer.
   clearChromiumLocks('./.wwebjs_auth')
   client = buildClient()
-  client.initialize().catch((e) => { state = 'error'; console.error('[wa] init:', e.message) })
+  client.initialize().catch((e) => { state = 'error'; logSendError('init', e) })
 }
 
 startClient()
+
+// Identifiant de discussion d'un numéro résolu par getNumberId(). Depuis une
+// mise à jour de WhatsApp Web (2026), les identifiants exposent `$1` au lieu
+// de `_serialized` : sans repli, sendMessage recevait `undefined` et échouait
+// avec une erreur minifiée (« t »). Dernier recours : l'identifiant classique.
+function chatIdOf(numberId, digits) {
+  return numberId?._serialized || numberId?.$1 || `${digits}@c.us`
+}
+
+// Erreur d'envoi : message + début de la pile (les erreurs de WhatsApp Web
+// sont minifiées, « t » seul ne permet pas de diagnostiquer).
+function logSendError(label, e) {
+  const where = String(e?.stack || '').split('\n').slice(1, 4).map(l => l.trim()).join(' | ')
+  console.error(`[wa] ${label}:`, e?.message, where ? `(${where})` : '')
+}
 
 // ── API ─────────────────────────────────────────────────────
 const app = express()
@@ -239,11 +254,11 @@ app.post('/send-card', async (req, res) => {
       `🪪 ${req.body.name} — votre carte de membre ${req.body.org}.\n` +
       `Présentez ce code QR à l'entrée de chaque événement. Bienvenue !`
 
-    await client.sendMessage(numberId._serialized, media, { caption })
+    await client.sendMessage(chatIdOf(numberId, digits), media, { caption })
     console.log(`[wa] carte envoyée → ${digits}`)
     res.json({ sent: true, message: `Carte envoyée à ${req.body.name} sur WhatsApp.` })
   } catch (e) {
-    console.error('[wa] envoi:', e.message)
+    logSendError('envoi', e)
     res.status(500).json({ message: "Échec de l'envoi WhatsApp." })
   }
 })
@@ -266,15 +281,15 @@ app.post('/send-invitation', async (req, res) => {
     if (withMedia) {
       const { buffer, mime, filename } = await buildInvitationMedia(req.body)
       const media = new MessageMedia(mime, buffer.toString('base64'), filename)
-      await client.sendMessage(numberId._serialized, media, { caption: text })
+      await client.sendMessage(chatIdOf(numberId, digits), media, { caption: text })
     } else {
       // Mode lien : message texte seul, l'aperçu du lien s'affiche dans WhatsApp.
-      await client.sendMessage(numberId._serialized, text, { linkPreview: true })
+      await client.sendMessage(chatIdOf(numberId, digits), text, { linkPreview: true })
     }
     console.log(`[wa] invitation envoyée → ${digits}`)
     res.json({ sent: true, message: `Invitation envoyée à ${req.body.guestName}.` })
   } catch (e) {
-    console.error('[wa] invitation:', e.message)
+    logSendError('invitation', e)
     res.status(500).json({ message: "Échec de l'envoi WhatsApp." })
   }
 })
@@ -295,11 +310,11 @@ app.post('/send-reminder', async (req, res) => {
     const numberId = await client.getNumberId(digits)
     if (!numberId) return res.status(404).json({ message: "Ce numéro n'est pas sur WhatsApp." })
 
-    await client.sendMessage(numberId._serialized, text, { linkPreview: true })
+    await client.sendMessage(chatIdOf(numberId, digits), text, { linkPreview: true })
     console.log(`[wa] rappel envoyé → ${digits}`)
     res.json({ sent: true })
   } catch (e) {
-    console.error('[wa] rappel:', e.message)
+    logSendError('rappel', e)
     res.status(500).json({ message: "Échec de l'envoi WhatsApp." })
   }
 })
@@ -324,11 +339,11 @@ app.post('/send-document', async (req, res) => {
     )
     const caption = String(req.body.caption || '')
 
-    await client.sendMessage(numberId._serialized, media, { caption })
+    await client.sendMessage(chatIdOf(numberId, digits), media, { caption })
     console.log(`[wa] document envoyé → ${digits}`)
     res.json({ sent: true })
   } catch (e) {
-    console.error('[wa] document:', e.message)
+    logSendError('document', e)
     res.status(500).json({ message: "Échec de l'envoi WhatsApp." })
   }
 })
