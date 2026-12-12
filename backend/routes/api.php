@@ -233,6 +233,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\ConfineEventAgent::class
         Route::delete('/occasions/{occasion}/rsvp-video', [OccasionController::class, 'removeRsvpVideo']);
         // Plan de salle
         Route::post('/occasions/{occasion}/tables', [OccasionTableController::class, 'store']);
+        Route::post('/occasions/{occasion}/tables/bulk', [OccasionTableController::class, 'bulkStore']);
         Route::put('/occasion-tables/{occasionTable}', [OccasionTableController::class, 'update']);
         Route::delete('/occasion-tables/{occasionTable}', [OccasionTableController::class, 'destroy']);
         // Invités

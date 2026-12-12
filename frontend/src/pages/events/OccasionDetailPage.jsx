@@ -36,7 +36,7 @@ export default function OccasionDetailPage() {
   const [data, setData] = useState(null) // { occasion, tables, guests }
   const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState('plan')
-  const [modal, setModal] = useState(null) // 'table' | 'guest' | 'import'
+  const [modal, setModal] = useState(null) // 'table' | 'guest' | 'import' | 'import-tables'
   const [editTable, setEditTable] = useState(null) // table en cours de renommage
   const [editOccasion, setEditOccasion] = useState(null) // événement en cours d'édition
   const [msg, setMsg] = useState('')      // message d'accompagnement WhatsApp
@@ -546,7 +546,14 @@ export default function OccasionDetailPage() {
             <div className="flex items-center justify-between mb-4">
               <p className="text-sm text-gray-500">{tables.length} table(s) — assignez les invités depuis l'onglet Invités.</p>
               {!isEventAgent && (
-                <button onClick={() => setModal('table')} className="text-sm font-medium text-gray-600 border border-gray-200 rounded-xl px-3 py-2 hover:bg-sand">+ Ajouter une table</button>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => setModal('import-tables')} data-testid="import-tables"
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-600 border border-gray-200 rounded-xl px-3 py-2 hover:bg-sand">
+                    <Icon name="upload_file" size={18} />
+                    Importer Excel
+                  </button>
+                  <button onClick={() => setModal('table')} className="text-sm font-medium text-gray-600 border border-gray-200 rounded-xl px-3 py-2 hover:bg-sand">+ Ajouter une table</button>
+                </div>
               )}
             </div>
             {tables.length === 0 ? (
@@ -696,6 +703,8 @@ export default function OccasionDetailPage() {
         {/* Équipe de l'événement */}
         {activeTab === 'team' && canManageTeam && <TeamPanel occasionId={id} />}
 
+        {modal === 'import-tables' && <ImportTablesModal occasionId={id} tables={tables} onClose={() => setModal(null)}
+          onDone={(text) => { setModal(null); setFlash({ ok: true, text }); load() }} />}
         {modal === 'table' && <AddTableModal occasionId={id} onClose={() => setModal(null)} onDone={() => { setModal(null); load() }} />}
         {editTable && <AddTableModal occasionId={id} table={editTable} onClose={() => setEditTable(null)} onDone={() => { setEditTable(null); load() }} />}
         {editOccasion && <EditOccasionModal occasion={editOccasion} onClose={() => setEditOccasion(null)} onDone={() => { setEditOccasion(null); load() }} />}
@@ -1128,6 +1137,183 @@ function ImportGuestsModal({ occasionId, onClose, onDone }) {
               <button onClick={submit} disabled={saving || guests.length === 0} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-brand hover:bg-brand-dark disabled:opacity-60 flex items-center justify-center gap-2">
                 {saving && <span className="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full" />}
                 Importer {guests.length} invité(s)
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* ── Import Excel du plan de salle ─────────────────────────────────────── */
+const tableKey = (label) => String(label ?? '').trim().toLowerCase()
+// « 8 », « 8 places », « 8,0 » → 8 ; vide → null ; illisible → NaN.
+const parseSeats = (v) => {
+  const raw = String(v ?? '').trim()
+  if (raw === '') return null
+  const m = raw.match(/^\d+/)
+  return m ? Number(m[0]) : NaN
+}
+
+function ImportTablesModal({ occasionId, tables, onClose, onDone }) {
+  const [headers, setHeaders] = useState(null)
+  const [rows, setRows] = useState([])
+  const [map, setMap] = useState({ label: -1, seats: -1 })
+  const [error, setError] = useState(null)
+  const [parsing, setParsing] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const fileRef = useRef(null)
+
+  const onFile = async (file) => {
+    if (fileRef.current) fileRef.current.value = ''
+    if (!file) return
+    setError(null); setParsing(true)
+    try {
+      const XLSX = await import('xlsx')
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' })
+      const ws = wb.Sheets[wb.SheetNames[0]]
+      const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' })
+      const nonEmpty = aoa.filter(r => r.some(c => String(c).trim() !== ''))
+      if (nonEmpty.length < 2) { setError('Le fichier semble vide ou ne contient pas de données sous les entêtes.'); return }
+      const hs = nonEmpty[0].map(h => String(h).trim())
+      const seatsIdx = findCol(hs, ['place', 'siege', 'capacite', 'seat', 'couvert', 'chaise', 'nombre'])
+      let labelIdx = hs.findIndex((h, i) => i !== seatsIdx && ['table', 'libelle', 'nom', 'name', 'numero', 'label'].some(p => norm(h).includes(p)))
+      if (labelIdx < 0) labelIdx = hs.findIndex((_, i) => i !== seatsIdx)
+      setHeaders(hs)
+      setRows(nonEmpty.slice(1))
+      setMap({ label: Math.max(0, labelIdx), seats: seatsIdx })
+    } catch {
+      setError('Impossible de lire ce fichier. Utilisez un .xlsx, .xls ou .csv.')
+    } finally { setParsing(false) }
+  }
+
+  // Lignes dédoublonnées par libellé (la dernière l'emporte), comme côté serveur.
+  const items = useMemo(() => {
+    if (!headers) return []
+    const existing = new Map(tables.map(t => [tableKey(t.label), t]))
+    const byKey = new Map()
+    rows.forEach((r, i) => {
+      const label = map.label >= 0 ? String(r[map.label] ?? '').trim() : ''
+      if (!label) return
+      const seats = map.seats >= 0 ? parseSeats(r[map.seats]) : null
+      const problem = label.length > 40 ? 'libellé trop long (40 car. max)'
+        : Number.isNaN(seats) ? 'places illisibles'
+        : seats !== null && (seats < 1 || seats > 100) ? 'places entre 1 et 100'
+        : null
+      const key = tableKey(label)
+      byKey.delete(key)
+      byKey.set(key, { label, seats, problem, line: i + 2, current: existing.get(key) })
+    })
+    return [...byKey.values()].map(it => ({
+      ...it,
+      status: it.problem ? 'error'
+        : !it.current ? 'new'
+        : it.seats !== null && it.seats !== it.current.seats ? 'update' : 'same',
+    }))
+  }, [headers, rows, map, tables])
+
+  const invalid = items.filter(it => it.status === 'error')
+  const counts = { new: items.filter(it => it.status === 'new').length, update: items.filter(it => it.status === 'update').length }
+
+  const submit = async () => {
+    if (items.length === 0) { setError('Aucune table détectée (la colonne du libellé est-elle bien choisie ?).'); return }
+    if (invalid.length) { setError(`Ligne ${invalid[0].line} (« ${invalid[0].label} ») : ${invalid[0].problem}. Corrigez le fichier puis réessayez.`); return }
+    setSaving(true); setError(null)
+    try {
+      const res = await api.post(`/occasions/${occasionId}/tables/bulk`, { tables: items.map(({ label, seats }) => ({ label, seats })) })
+      onDone(res.data.message)
+    } catch (e) {
+      setError(apiErrorMessage(e, "Échec de l'import."))
+      setSaving(false)
+    }
+  }
+
+  const downloadTemplate = async () => {
+    const XLSX = await import('xlsx')
+    const ws = XLSX.utils.aoa_to_sheet([['Table', 'Places'], ['Honneur', 10], ['1', 8], ['2', 8], ['Famille', 12]])
+    ws['!cols'] = [{ wch: 18 }, { wch: 10 }]
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Tables')
+    XLSX.writeFile(wb, 'modele-tables.xlsx')
+  }
+
+  const badge = {
+    new: <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 rounded-full px-2 py-0.5">Nouvelle</span>,
+    update: <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 rounded-full px-2 py-0.5">Mise à jour</span>,
+    same: <span className="text-[11px] font-semibold text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">Déjà là</span>,
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50" onClick={onClose}>
+      <div className="w-full max-w-lg bg-white rounded-3xl shadow-xl p-6 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} data-testid="import-tables-modal">
+        <h2 className="text-lg font-bold text-gray-900 mb-1">Importer le plan de salle (Excel)</h2>
+        <p className="text-sm text-gray-500 mb-4">Un fichier .xlsx, .xls ou .csv avec une ligne d'entête : le nom ou numéro de chaque table et son nombre de places. Une table qui existe déjà garde ses invités ; seul son nombre de places est mis à jour.</p>
+
+        {error && <div className="mb-3 px-3 py-2 rounded-lg text-sm bg-red-50 text-red-600">{error}</div>}
+
+        {!headers ? (
+          <>
+            <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden"
+              data-testid="import-tables-file" onChange={e => onFile(e.target.files?.[0])} />
+            <button onClick={() => fileRef.current?.click()} disabled={parsing}
+              className="w-full py-8 rounded-2xl border-2 border-dashed border-gray-200 hover:border-brand hover:bg-sand text-gray-500 flex flex-col items-center gap-2 disabled:opacity-60">
+              {parsing
+                ? <span className="animate-spin h-6 w-6 border-2 border-brand border-t-transparent rounded-full" />
+                : <Icon name="upload_file" size={28} className="text-gray-400" />}
+              <span className="text-sm font-medium">{parsing ? 'Lecture…' : 'Choisir un fichier'}</span>
+            </button>
+            <button onClick={downloadTemplate} className="mt-3 text-sm text-brand font-medium hover:underline">Télécharger un modèle Excel</button>
+          </>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <ColSelect label="Table (nom ou numéro)" headers={headers} value={map.label} onChange={v => setMap(m => ({ ...m, label: v }))} />
+              <ColSelect label="Nombre de places" optional headers={headers} value={map.seats} onChange={v => setMap(m => ({ ...m, seats: v }))} />
+            </div>
+            <p className="text-xs text-gray-400 mt-2">Places vides : 10 pour une nouvelle table, inchangées pour une table existante.</p>
+
+            <div className="mt-4">
+              <p className="text-sm font-semibold text-gray-800 mb-2">
+                {items.length} table(s) détectée(s)
+                <span className="font-normal text-gray-400"> — {counts.new} nouvelle(s), {counts.update} mise(s) à jour{invalid.length ? `, ${invalid.length} à corriger` : ''}</span>
+              </p>
+              <div className="rounded-xl border border-gray-100 overflow-hidden">
+                <table className="w-full text-sm">
+                  <thead><tr className="bg-cream">
+                    <th className="text-left px-3 py-2 text-[11px] font-bold text-gray-400 uppercase">Table</th>
+                    <th className="text-left px-3 py-2 text-[11px] font-bold text-gray-400 uppercase">Places</th>
+                    <th className="text-right px-3 py-2 text-[11px] font-bold text-gray-400 uppercase">Statut</th>
+                  </tr></thead>
+                  <tbody>
+                    {[...invalid, ...items.filter(it => it.status !== 'error')].slice(0, 8).map(it => (
+                      <tr key={it.line} className="border-t border-gray-50">
+                        <td className="px-3 py-1.5 text-gray-800">{/^\d+$/.test(it.label) ? 'Table ' + it.label : it.label}</td>
+                        <td className="px-3 py-1.5 text-gray-500">
+                          {it.status === 'update' ? <>{it.current.seats} → <b className="text-gray-800">{it.seats}</b></>
+                            : it.status === 'error' ? '—'
+                            : it.seats ?? (it.current ? it.current.seats : <span className="text-gray-400">10</span>)}
+                        </td>
+                        <td className="px-3 py-1.5 text-right">
+                          {it.status === 'error'
+                            ? <span className="text-[11px] font-semibold text-red-600">Ligne {it.line} : {it.problem}</span>
+                            : badge[it.status]}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {items.length > 8 && <p className="px-3 py-1.5 text-xs text-gray-400">…et {items.length - 8} autre(s)</p>}
+              </div>
+              {invalid.length > 0 && <p className="text-xs text-red-600 mt-2">Corrigez {invalid.length > 1 ? 'les lignes signalées' : 'la ligne signalée'} dans le fichier, puis choisissez-le à nouveau.</p>}
+            </div>
+
+            <div className="flex gap-3 pt-4">
+              <button type="button" onClick={() => { setHeaders(null); setRows([]); setError(null) }} className="py-2.5 px-4 rounded-xl text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200">Changer de fichier</button>
+              <button onClick={submit} disabled={saving || items.length === 0 || invalid.length > 0} data-testid="import-tables-submit"
+                className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-brand hover:bg-brand-dark disabled:opacity-60 flex items-center justify-center gap-2">
+                {saving && <span className="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full" />}
+                Importer {items.length} table(s)
               </button>
             </div>
           </>
