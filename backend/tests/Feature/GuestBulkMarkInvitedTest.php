@@ -48,7 +48,10 @@ class GuestBulkMarkInvitedTest extends TestCase
 
     public function test_mark_invited_sets_status_and_skips_them_on_bulk_send(): void
     {
-        Http::fake(['*' => Http::response(['sent' => true], 200)]);
+        Http::fake([
+            '*/status' => Http::response(['state' => 'ready'], 200),
+            '*' => Http::response(['sent' => true], 200),
+        ]);
 
         $a = $this->guest('+243810000001'); // marqué à la main
         $b = $this->guest('+243810000002'); // marqué à la main
@@ -65,8 +68,9 @@ class GuestBulkMarkInvitedTest extends TestCase
 
         // L'envoi groupé ne contacte que $c (les deux marqués sont sautés).
         $this->admin()->postJson("/api/occasions/{$this->occasion->id}/send-invitations")
-            ->assertOk()->assertJsonPath('sent', 1);
-        Http::assertSentCount(1);
+            ->assertStatus(202)->assertJsonPath('total', 1);
+        Http::assertSentCount(2); // vérification de l'état + 1 seule invitation
+        $this->assertSame('sent', $c->fresh()->invite_status);
     }
 
     public function test_mark_pending_resets_status(): void

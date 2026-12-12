@@ -65,6 +65,23 @@ export default function OccasionDetailPage() {
   }, [id])
   useEffect(load, [load])
 
+  // Envoi groupé en arrière-plan : tant qu'il tourne, on relit l'événement
+  // toutes les 5 s (progression + statuts des invités) ; à la fin, le bilan
+  // publié par le serveur s'affiche.
+  const isSending = !!data?.occasion?.invites_sending
+  useEffect(() => {
+    if (!isSending) return undefined
+    const t = setInterval(load, 5000)
+    return () => clearInterval(t)
+  }, [isSending, load])
+  // Fin d'envoi détectée (en cours → terminé) : on affiche le bilan.
+  const [prevSending, setPrevSending] = useState(isSending)
+  if (prevSending !== isSending) {
+    setPrevSending(isSending)
+    const p = data?.occasion?.invites_progress
+    if (prevSending && p?.message) setFlash({ ok: p.state !== 'error', text: p.message })
+  }
+
   const saveMsg = async () => {
     setSavingMsg(true)
     try {
@@ -147,19 +164,16 @@ export default function OccasionDetailPage() {
       'Envoyer les invitations WhatsApp aux invités pas encore contactés ?\n\n'
       + 'Les envois sont espacés de quelques secondes pour protéger votre numéro '
       + "d'un blocage WhatsApp : sur une longue liste, cela peut durer plusieurs "
-      + 'minutes. Laissez la page ouverte ; les statuts se mettent à jour ensuite.'
+      + "minutes. L'envoi continue en arrière-plan ; la progression s'affiche ici."
     )) return
     setSending(true); setFlash(null)
     try {
+      // 202 : envoi lancé en arrière-plan (la progression est relue ensuite).
       const res = await api.post(`/occasions/${id}/send-invitations`)
-      setFlash({ ok: true, text: res.data.message || 'Invitations envoyées.' })
-      load()
+      setFlash({ ok: true, text: res.data.message || 'Envoi lancé.' })
     } catch (e) {
-      // Sur une longue liste, le proxy peut couper la connexion avant la fin,
-      // mais l'envoi se poursuit côté serveur. On invite à rafraîchir.
-      setFlash({ ok: false, text: apiErrorMessage(e, "L'envoi se poursuit en arrière-plan. Rafraîchissez la page dans quelques minutes pour voir les statuts.") })
-      load()
-    } finally { setSending(false) }
+      setFlash({ ok: false, text: apiErrorMessage(e, "L'envoi n'a pas pu être lancé. Réessayez.") })
+    } finally { setSending(false); load() }
   }
   // Stoppe l'envoi groupé en cours : la boucle serveur s'arrête juste après
   // l'invitation en cours. Requête indépendante — part même pendant que la
@@ -319,7 +333,11 @@ export default function OccasionDetailPage() {
                 {sending || o.invites_sending
                   ? <span className="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full" />
                   : <Icon name="send" size={18} />}
-                {sending || o.invites_sending ? 'Envoi en cours…' : 'Envoyer les invitations'}
+                {sending || o.invites_sending
+                  ? (o.invites_sending && o.invites_progress?.state === 'running'
+                    ? `Envoi… ${o.invites_progress.sent + o.invites_progress.failed} / ${o.invites_progress.total}`
+                    : 'Envoi en cours…')
+                  : 'Envoyer les invitations'}
               </button>
               {(sending || o.invites_sending) && (
                 <button onClick={stopInvites} disabled={stopping} title="Interrompre l'envoi en cours"

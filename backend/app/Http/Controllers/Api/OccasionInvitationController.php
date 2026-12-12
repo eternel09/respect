@@ -9,6 +9,7 @@ use App\Services\InvitationComposer;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Envoi des invitations WhatsApp aux invités d'une occasion : le carton en
@@ -22,7 +23,23 @@ class OccasionInvitationController extends Controller
     /** Un envoi dont le heartbeat s'est tu depuis ce délai est réputé mort (process tué) et repris. */
     private const SEND_LOCK_STALE_MINUTES = 10;
 
-    /** Envoie l'invitation à tous les invités joignables (avec téléphone). */
+    /** Clé de cache du suivi d'un envoi groupé (progression puis bilan). */
+    public static function progressKey(int $occasionId): string
+    {
+        return "occasion-send:{$occasionId}";
+    }
+
+    /**
+     * Lance l'envoi de l'invitation à tous les invités joignables (avec téléphone).
+     *
+     * L'envoi est espacé (anti-blocage WhatsApp) et dure souvent plusieurs
+     * minutes : il se poursuit APRÈS la réponse HTTP (php-fpm a déjà rendu la
+     * réponse au navigateur, cf. fastcgi_finish_request). Avant, il tournait
+     * dans la requête : passé 99 s, le serveur web coupait la connexion et
+     * l'écran affichait « problème technique » alors que l'envoi continuait.
+     * La progression est publiée en cache (`progressKey`) et exposée par
+     * l'occasion (`invites_progress`) ; l'écran la relit pendant l'envoi.
+     */
     public function sendAll(Occasion $occasion, Request $request): JsonResponse
     {
         abort_if($occasion->organization_id !== $request->user()->organization_id, 404);
@@ -33,17 +50,13 @@ class OccasionInvitationController extends Controller
 
         // Verrou anti-doublon : un seul envoi groupé à la fois par événement.
         // Sans lui, deux exécutions parallèles (re-clic, rechargement, second
-        // onglet, relance après un timeout du proxy) voient les mêmes invités
-        // encore « en attente » — pas encore atteints — et les contactent tous
-        // les deux (invitations envoyées deux fois). Le risque explose avec
-        // l'espacement, qui fait durer un envoi plusieurs minutes.
-        // Réservation atomique : on ne pose l'horodatage que s'il est absent ou
-        // périmé (un envoi antérieur tué sans libérer son verrou est ainsi
-        // repris automatiquement). update() renvoie le nombre de lignes
-        // touchées : 0 = un autre envoi tourne déjà.
-        // Jeton propre à CETTE exécution : posé avec le verrou, il sert ensuite
-        // à vérifier, à chaque tour, qu'on possède toujours l'envoi. L'effacer
-        // (bouton « Stopper » ou reprise d'un verrou périmé) arrête la boucle.
+        // onglet) voient les mêmes invités encore « en attente » et les
+        // contactent tous les deux. Réservation atomique : on ne pose
+        // l'horodatage que s'il est absent ou périmé (un envoi tué sans libérer
+        // son verrou est ainsi repris). 0 ligne touchée = un envoi tourne déjà.
+        // Le jeton propre à CETTE exécution sert ensuite, à chaque tour, à
+        // vérifier qu'on possède toujours l'envoi : l'effacer (« Stopper » ou
+        // reprise d'un verrou périmé) arrête la boucle.
         $token = (string) \Illuminate\Support\Str::uuid();
 
         $stale = now()->subMinutes(self::SEND_LOCK_STALE_MINUTES);
@@ -57,6 +70,7 @@ class OccasionInvitationController extends Controller
             ], 409);
         }
 
+        $started = false;
         try {
             // Par défaut on (re)cible les invités pas encore envoyés ; ?all=1 force tout le monde.
             $guests = $occasion->guests()->with('table')
@@ -75,20 +89,64 @@ class OccasionInvitationController extends Controller
                 ]);
             }
 
-            // Espacement anti-blocage : l'envoi se fait de façon synchrone en
-            // patientant entre chaque invité. On lève la limite de temps PHP et on
-            // poursuit même si le client se déconnecte (proxy/onglet fermé) — les
-            // statuts sont persistés au fil de l'eau, l'écran se rafraîchit après.
-            @set_time_limit(0);
-            @ignore_user_abort(true);
+            // WhatsApp prêt ? Vérifié AVANT de lancer, pour répondre tout de
+            // suite avec un message clair (au lieu d'un bilan d'échec différé).
+            if ($down = $this->serviceUnavailable()) {
+                return $down;
+            }
 
-            $delay      = (int) config('services.whatsapp.invite_delay');
-            $jitter     = (int) config('services.whatsapp.invite_jitter');
-            $batchSize  = (int) config('services.whatsapp.invite_batch_size');
-            $batchPause = (int) config('services.whatsapp.invite_batch_pause');
+            $total = $guests->count();
+            $this->publishProgress($occasion->id, [
+                'state' => 'running', 'total' => $total, 'sent' => 0, 'failed' => 0, 'skipped' => $skipped,
+                'message' => "Envoi en cours : 0 / {$total}.",
+            ]);
 
-            $sent = 0; $failed = 0; $cancelled = false;
+            // La boucle s'exécute une fois la réponse rendue (terminating).
+            app()->terminating(fn () => $this->runSend($occasion, $guests, $token, $skipped));
+            $started = true;
 
+            $minutes = max(1, (int) ceil($total * $this->averageGap() / 60));
+
+            return response()->json([
+                'started' => true, 'total' => $total, 'skipped' => $skipped,
+                'message' => "Envoi lancé : {$total} invitation(s), environ {$minutes} min "
+                    . '(envois espacés pour protéger votre numéro). Vous pouvez quitter la page, l’envoi continue.',
+            ], 202);
+        } finally {
+            // Pas lancé (rien à envoyer, WhatsApp indisponible, exception) :
+            // on libère le verrou tout de suite. Lancé : runSend s'en charge.
+            if (! $started) {
+                $this->releaseLock($occasion->id, $token);
+            }
+        }
+    }
+
+    /**
+     * Boucle d'envoi (après la réponse HTTP). Statuts persistés au fil de
+     * l'eau, progression publiée en cache, verrou libéré quoi qu'il arrive.
+     */
+    private function runSend(Occasion $occasion, $guests, string $token, int $skipped): void
+    {
+        // On lève la limite de temps PHP et on poursuit même si le client se
+        // déconnecte : l'envoi peut durer plusieurs minutes.
+        @set_time_limit(0);
+        @ignore_user_abort(true);
+
+        $delay      = (int) config('services.whatsapp.invite_delay');
+        $jitter     = (int) config('services.whatsapp.invite_jitter');
+        $batchSize  = (int) config('services.whatsapp.invite_batch_size');
+        $batchPause = (int) config('services.whatsapp.invite_batch_pause');
+
+        $total = $guests->count();
+        $sent = 0; $failed = 0;
+        $progress = function (string $state, string $message) use ($occasion, $total, &$sent, &$failed, $skipped) {
+            $this->publishProgress($occasion->id, [
+                'state' => $state, 'total' => $total, 'sent' => $sent, 'failed' => $failed,
+                'skipped' => $skipped, 'message' => $message,
+            ]);
+        };
+
+        try {
             foreach ($guests->values() as $index => $guest) {
                 // On patiente AVANT chaque envoi sauf le premier : délai de base +
                 // aléa, plus une pause longue tous les $batchSize envois.
@@ -101,58 +159,98 @@ class OccasionInvitationController extends Controller
                 }
 
                 // Heartbeat + vérification de possession en une seule écriture
-                // atomique : on rafraîchit le verrou UNIQUEMENT s'il porte encore
-                // notre jeton. 0 ligne touchée = l'envoi a été stoppé (bouton
-                // « Stopper » qui a effacé le jeton) ou repris (péremption) →
-                // on s'arrête proprement, juste après l'invité précédent.
+                // atomique. 0 ligne touchée = envoi stoppé ou repris → on s'arrête
+                // proprement, juste après l'invité précédent.
                 $stillMine = Occasion::whereKey($occasion->id)
                     ->where('invites_send_token', $token)
                     ->update(['invites_sending_at' => now()]);
 
                 if ($stillMine === 0) {
-                    $cancelled = true;
-                    break;
+                    $progress('stopped', "Envoi interrompu : {$sent} invitation(s) envoyée(s) avant l'arrêt."
+                        . ($failed ? " Échecs : {$failed}." : ''));
+                    return;
                 }
 
                 $result = $this->dispatch($occasion, $guest);
 
                 if ($result === 'not_ready') {
-                    // WhatsApp non connecté : on arrête tout de suite sans marquer d'échec.
-                    return response()->json([
-                        'message' => 'WhatsApp n’est pas connecté. Liez le compte depuis les Réglages, puis réessayez.',
-                    ], 409);
+                    $progress('error', "Envoi arrêté : WhatsApp s’est déconnecté après {$sent} invitation(s). "
+                        . 'Liez le compte depuis les Réglages, puis relancez : les invités déjà contactés ne le seront pas deux fois.');
+                    return;
                 }
                 if ($result === 'offline') {
-                    return response()->json(['message' => 'Service WhatsApp injoignable.'], 503);
+                    $progress('error', "Envoi arrêté : service WhatsApp injoignable après {$sent} invitation(s). "
+                        . 'Relancez dans quelques minutes : les invités déjà contactés ne le seront pas deux fois.');
+                    return;
                 }
 
                 $result === true ? $sent++ : $failed++;
+                $progress('running', "Envoi en cours : " . ($sent + $failed) . " / {$total}.");
             }
 
-            if ($cancelled) {
-                return response()->json([
-                    'sent' => $sent, 'failed' => $failed, 'skipped' => $skipped, 'cancelled' => true,
-                    'message' => "Envoi interrompu : {$sent} invitation(s) envoyée(s) avant l'arrêt."
-                        . ($failed ? " Échecs : {$failed}." : ''),
-                ]);
-            }
-
-            return response()->json([
-                'sent' => $sent, 'failed' => $failed, 'skipped' => $skipped,
-                'message' => "Invitations envoyées : {$sent}."
-                    . ($failed ? " Échecs : {$failed}." : '')
-                    . ($skipped ? " Sans téléphone : {$skipped}." : ''),
-            ]);
+            $progress('done', "Invitations envoyées : {$sent}."
+                . ($failed ? " Échecs : {$failed} (motif sur la ligne de chaque invité)." : '')
+                . ($skipped ? " Sans téléphone : {$skipped}." : ''));
+        } catch (\Throwable $e) {
+            report($e);
+            $progress('error', "Envoi interrompu par une erreur après {$sent} invitation(s). Relancez : les invités déjà contactés ne le seront pas deux fois.");
         } finally {
-            // Libération du verrou, quelle que soit l'issue (succès, arrêt,
-            // retour anticipé, exception) — mais SEULEMENT s'il porte toujours
-            // notre jeton, pour ne pas effacer le verrou d'un envoi qui aurait
-            // repris le nôtre (péremption) ou d'un « Stopper » déjà passé.
-            // ignore_user_abort garantit l'exécution même client déconnecté.
-            Occasion::whereKey($occasion->id)
-                ->where('invites_send_token', $token)
-                ->update(['invites_sending_at' => null, 'invites_send_token' => null]);
+            $this->releaseLock($occasion->id, $token);
         }
+    }
+
+    /** Libère le verrou SEULEMENT s'il porte encore ce jeton (pas celui d'un envoi qui l'aurait repris). */
+    private function releaseLock(int $occasionId, string $token): void
+    {
+        Occasion::whereKey($occasionId)
+            ->where('invites_send_token', $token)
+            ->update(['invites_sending_at' => null, 'invites_send_token' => null]);
+    }
+
+    private function publishProgress(int $occasionId, array $data): void
+    {
+        Cache::put(self::progressKey($occasionId), $data + ['at' => now()->toIso8601String()], now()->addDay());
+    }
+
+    /** Écart moyen entre deux envois (s), pour annoncer une durée réaliste. */
+    private function averageGap(): float
+    {
+        $delay = (int) config('services.whatsapp.invite_delay');
+        $jitter = (int) config('services.whatsapp.invite_jitter');
+        $batchSize = (int) config('services.whatsapp.invite_batch_size');
+        $batchPause = (int) config('services.whatsapp.invite_batch_pause');
+
+        return $delay + $jitter / 2 + ($batchSize > 0 ? $batchPause / $batchSize : 0) + 3; // + durée d'un envoi
+    }
+
+    /**
+     * Réponse d'erreur si le service WhatsApp n'est pas prêt à envoyer, null sinon.
+     * `starting` : le service redémarre (garde-fou) — il suffit de patienter.
+     */
+    private function serviceUnavailable(): ?JsonResponse
+    {
+        try {
+            $res = $this->composer->service()->timeout(10)->get('/status');
+        } catch (ConnectionException) {
+            return response()->json([
+                'message' => 'Service WhatsApp injoignable. Vérifiez qu’il tourne (Dokploy), puis réessayez.',
+            ], 503);
+        }
+
+        $state = $res->successful() ? $res->json('state') : null;
+
+        return match ($state) {
+            'ready' => null,
+            'starting' => response()->json([
+                'message' => 'WhatsApp est en cours de démarrage. Réessayez dans une ou deux minutes.',
+            ], 409),
+            'qr', 'disconnected', 'auth_failure' => response()->json([
+                'message' => 'WhatsApp n’est pas connecté. Le numéro d’envoi doit être relié (Plateforme → WhatsApp), puis réessayez.',
+            ], 409),
+            default => response()->json([
+                'message' => 'Service WhatsApp indisponible (état : ' . ($state ?? 'inconnu') . '). Réessayez dans quelques minutes.',
+            ], 503),
+        };
     }
 
     /**
@@ -220,7 +318,8 @@ class OccasionInvitationController extends Controller
         if ($blocked = $this->linkUnavailable($guest->occasion)) {
             return $blocked;
         }
-        $result = $this->dispatch($guest->occasion, $guest);
+        // Requête web : rester sous la coupure du serveur web (99 s).
+        $result = $this->dispatch($guest->occasion, $guest, 85);
 
         return match ($result) {
             'not_ready' => response()->json(['message' => 'WhatsApp n’est pas connecté. Liez le compte depuis les Réglages.'], 409),
@@ -252,7 +351,7 @@ class OccasionInvitationController extends Controller
      * Envoie une invitation et met à jour le statut de l'invité.
      * Retour : true (ok) | false (échec applicatif) | 'not_ready' | 'offline'.
      */
-    private function dispatch(Occasion $occasion, Guest $guest): bool|string
+    private function dispatch(Occasion $occasion, Guest $guest, int $timeout = 120): bool|string
     {
         $delivery = $occasion->invitationDelivery();
 
@@ -280,7 +379,7 @@ class OccasionInvitationController extends Controller
         $payload['rsvpUrl'] = $payload['invitationUrl'];
 
         try {
-            $res = $this->composer->service()->timeout(120)->post('/send-invitation', $payload);
+            $res = $this->composer->service()->timeout($timeout)->post('/send-invitation', $payload);
         } catch (ConnectionException) {
             return 'offline';
         }

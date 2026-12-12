@@ -43,6 +43,11 @@ class OccasionResource extends JsonResource
             // permet d'afficher le bouton « Stopper » même après rechargement.
             'invites_sending'   => $this->invites_sending_at !== null
                 && $this->invites_sending_at->greaterThan(now()->subMinutes(10)),
+            // Suivi du dernier envoi groupé (progression, puis bilan) — l'envoi
+            // se poursuit après la réponse HTTP, l'écran le relit ici.
+            'invites_progress'  => \Illuminate\Support\Facades\Cache::get(
+                \App\Http\Controllers\Api\OccasionInvitationController::progressKey($this->id)
+            ),
             'is_expired'        => $this->isExpired(),
             'guests_count'    => $this->whenCounted('guests'),
             'tables_count'    => $this->whenCounted('tables'),
