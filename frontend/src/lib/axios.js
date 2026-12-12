@@ -85,7 +85,13 @@ export function apiErrorMessage(err, fallback = 'Une erreur inattendue est surve
   if (status === 403) return data?.message || "Accès non autorisé pour votre rôle."
   if (status === 429) return "Trop de tentatives. Patientez un instant avant de réessayer."
   if (status === 404) return data?.message || "Service introuvable. Contactez un responsable si le problème persiste."
-  if (status >= 500) return "Le serveur rencontre un problème technique. Veuillez réessayer dans quelques instants."
+  // 502/503/504 avec un message JSON de l'API (ex. « Service WhatsApp
+  // injoignable ») : on l'affiche. 500 (erreur interne, message brut) ou page
+  // HTML du proxy (coupure, délai dépassé) : message générique.
+  if (status >= 500) {
+    if (status !== 500 && typeof data?.message === 'string' && data.message) return data.message
+    return "Le serveur rencontre un problème technique. Veuillez réessayer dans quelques instants."
+  }
 
   return data?.message || fallback
 }
