@@ -67,7 +67,7 @@ const SAMPLE_DRINKS = [
 const FIELDS = {
   'faire-part':  ['photos', 'families', 'ceremony', 'verse', 'program', 'icons', 'dress', 'intro', 'closing'],
   'heure-doree': ['photos', 'ceremony', 'reception', 'verse', 'program', 'notes', 'dress', 'rsvp', 'drinks', 'intro'],
-  'save-the-date': ['photos', 'rsvp', 'drinks', 'intro'],
+  'save-the-date': ['photos', 'program', 'notes', 'dress', 'rsvp', 'drinks', 'intro'],
   porcelaine:    ['subtitle', 'ceremony', 'reception', 'travel', 'program', 'notes', 'dress', 'gift', 'faq', 'intro', 'closing'],
   boheme:        ['photos', 'subtitle', 'families', 'verse', 'program', 'icons', 'notes', 'intro', 'closing'],
 }
@@ -266,7 +266,7 @@ export default function FairePartEditor({ occasion: o, template = 'faire-part', 
       {has('program') && (
         <div>
           <div className="flex items-center justify-between">
-            <Label hint="facultatif">{template === 'heure-doree' ? 'Le déroulé' : template === 'porcelaine' ? 'Le jour J' : 'Programme'}</Label>
+            <Label hint="facultatif">{template === 'heure-doree' ? 'Le déroulé' : template === 'porcelaine' ? 'Le jour J' : template === 'save-the-date' ? 'Programme de la soirée' : 'Programme'}</Label>
             {!content.program.length && (
               <button type="button" onClick={() => set({ program: SAMPLE_PROGRAM[template] || SAMPLE_PROGRAM.default })} className="text-xs font-semibold text-brand hover:underline mb-1.5">
                 Partir d'un programme type
