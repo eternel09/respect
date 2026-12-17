@@ -2,15 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useInView, useScroll, useTransform } from 'motion/react'
 import './heure-doree.css'
 import { eventNames, mapsUrl, placeOf, startOf, venueOf } from '../../lib/invitationTheme'
-import { ACCESS_NOTE, EASE, accessDetails, goldBorder, invitationCode, pad, warmQr } from '../../lib/goldInvitation'
+import { ACCESS_NOTE, EASE, GOLD_BG, accessDetails, goldBorder, invitationCode, pad, warmQr } from '../../lib/goldInvitation'
 import { CardActions, Divider, H2, QrFrame, Reveal, RsvpForm } from './GoldKit'
 import { Lightbox } from './HeureDoreeGallery'
 
 /**
  * Modèle « Save the Date » (design « Ben & Sarah ») : grande photo fondue
  * dans le papier, « Save the Date » et prénoms dorés, calendrier du mois sur
- * bandeau brun, lieu et heure, carte d'itinéraire, deux photos en arche,
- * réponse (présence, nombre de personnes, carte des boissons), accès
+ * bandeau brun, lieu et heure, carte d'itinéraire, programme de la soirée,
+ * dress code, deux photos en arche, réponse (présence, nombre de personnes, carte des boissons), accès
  * personnel avec QR et galerie. Ouvert par le lien personnel de l'invité.
  */
 
@@ -296,6 +296,47 @@ export default function SaveTheDate({ occasion, guest, token, tableLabel, confir
             <a href={mapsUrl(place)} target="_blank" rel="noopener noreferrer" className="hd-btn hd-btn-line">Ouvrir dans Maps</a>
           </Reveal>
         </div>
+      )}
+
+      {/* 04 bis · Programme de la soirée : fil doré qui se déroule, étapes en cascade */}
+      {c.program?.length > 0 && (
+        <section className="w-full flex flex-col items-center" style={{ marginTop: 96 }} data-testid="std-program">
+          <H2 still={still} kicker="Le déroulé">Programme<br />de la soirée</H2>
+          {/* La liste (visible) déclenche la ligne et les points : un élément écrasé à zéro n'est jamais « dans l'écran ». */}
+          <motion.ol className="relative mt-12 mb-0 flex flex-col gap-8 list-none text-left" style={{ width: 'min(300px, 80%)', paddingLeft: 32 }}
+            initial={still ? false : 'hidden'} whileInView="shown" viewport={{ once: true, margin: '-80px' }}>
+            <motion.span aria-hidden className="absolute block w-px" style={{ left: 3.5, top: 8, bottom: 40, transformOrigin: 'top', background: GOLD_BG }}
+              variants={{ hidden: { scaleY: 0 }, shown: { scaleY: 1, transition: { duration: 2, ease: 'easeInOut' } } }} />
+            {c.program.map((p, i) => (
+              <motion.li key={i} className="relative"
+                variants={{ hidden: { opacity: 0, y: 14 }, shown: { opacity: 1, y: 0, transition: { duration: 0.8, delay: 0.15 + i * 0.2, ease: EASE } } }}>
+                <motion.span aria-hidden className="absolute block w-2 h-2 rounded-full" style={{ left: -32, top: 5, background: GOLD_BG }}
+                  variants={{ hidden: { scale: 0 }, shown: { scale: [0, 1.7, 1], transition: { duration: 0.7, delay: 0.3 + i * 0.2 } } }} />
+                <p className="hd-gold m-0 font-medium" style={{ fontSize: 14, letterSpacing: '.22em' }}>{p.time}</p>
+                <p className="m-0 mt-1" style={{ fontSize: 22, lineHeight: 1.25 }}>{p.label}</p>
+                {p.note && <p className="m-0 mt-1 italic whitespace-pre-line" style={{ fontSize: 15, lineHeight: 1.5, color: '#8A7F72' }}>{p.note}</p>}
+              </motion.li>
+            ))}
+          </motion.ol>
+        </section>
+      )}
+
+      {/* 04 ter · Dress code */}
+      {(c.dress_title || c.dress_text) && (
+        <section className="w-full flex flex-col items-center" style={{ marginTop: 96 }} data-testid="std-dress">
+          <Divider still={still} />
+          <Reveal still={still} delay={0.1} className="mt-7" style={caps}>Dress code</Reveal>
+          {c.dress_title && (
+            <Reveal still={still} delay={0.2}>
+              <p className="hd-script hd-gold m-0 mt-2 px-4 py-1" style={{ fontSize: c.dress_title.length > 18 ? 34 : 44, lineHeight: 1.2 }}>{c.dress_title}</p>
+            </Reveal>
+          )}
+          {c.dress_text && (
+            <Reveal still={still} delay={0.3} className="mt-2 max-w-[280px]">
+              <p className="m-0 whitespace-pre-line" style={{ fontSize: 16, lineHeight: 1.6, textWrap: 'balance' }}>{c.dress_text}</p>
+            </Reveal>
+          )}
+        </section>
       )}
 
       {/* 05 · Deux photos en arche */}
