@@ -79,6 +79,23 @@ jour J** aux invités (9 h, heure de Kinshasa ; option à activer par événemen
 `FRONTEND_URL` (le lien de l'invitation) et le service WhatsApp connecté. Vérification depuis le
 terminal du backend : `php artisan schedule:list`.
 
+## 6 ter. Billetterie autonome (paiement en ligne)
+- Vitrine publique : `https://<domaine>/billetterie` (catalogue) ; espace organisateur :
+  `/pro/billetterie` (module « Billetterie » coché à l'inscription ou dans Applications).
+- **Paiement** (`PAYMENT_GATEWAY`) :
+  - `manual` (défaut) : l'achat en ligne **réserve** les billets ; l'organisateur valide le
+    paiement à la main (« Marquer payé »), les e-billets partent alors.
+  - `sandbox` + `PAYMENT_SANDBOX=true` : paiement en ligne **simulé** (page de test « Payer /
+    Simuler un refus »). **Recette uniquement** — ne jamais activer en production réelle :
+    n'importe qui obtiendrait des billets sans payer. Sans `PAYMENT_SANDBOX=true`, la valeur
+    `sandbox` retombe sur `manual`.
+  - Agrégateur réel (FlexPay, MaxiCash, CinetPay…) : un driver à ajouter dans
+    `config/payments.php` une fois le compte marchand ouvert ; ses notifications arrivent sur
+    `POST /api/public/payments/{fournisseur}/callback`.
+- `PAYMENT_HOLD_MINUTES` (30 par défaut) : durée de réservation des places pendant un paiement
+  en ligne. Passé ce délai, la commande est annulée et les places reviennent en vente
+  (tâche `tickets:expire-orders` toutes les 5 min, via le service `scheduler`).
+
 ## 7. Redéploiements
 - `git push` sur `main` → Dokploy redéploie (auto-deploy si activé).
 - Les migrations passent automatiquement ; la session WhatsApp est conservée (volume).

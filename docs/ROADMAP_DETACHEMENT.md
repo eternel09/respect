@@ -80,9 +80,25 @@ s'y branchent.
 | 2.22 | **« Save the Date » : programme et dress code** | Le modèle « Save the Date » affiche le **programme de la soirée** (fil doré qui se déroule, heure, étape et précision facultative, par ex. la salle) et le **dress code** (thème en lettres dorées et description), après le lieu et l'itinéraire. L'éditeur du modèle propose désormais ces champs (« Programme de la soirée », avec programme type, et « Thème / Dress code »). Sections masquées tant qu'elles sont vides. | ✅ |
 
 ## Produit 3 — Billetterie
-À détailler en dernier. Déjà le plus autonome (domaine `ticket_*`, paiement
-abstrait, e-billets, contrôle d'entrée). Reste : agrégateur Mobile Money réel,
-scan mobile des billets, et extraction.
+
+Positionnement : **produit en self-service**. Un organisateur crée son compte
+« Billetterie », publie ses événements et suit ses ventes dans un **espace pro**
+dédié ; le public achète sans compte sur une **vitrine** (catalogue + page par
+événement). Même application et même déploiement que le reste de Signiq, mais un
+espace séparé (module d'organisation `billetterie`).
+
+Déjà en place (réutilisé) : catégories de billets avec quotas anti-survente,
+commandes, e-billets QR (PDF + envoi WhatsApp), vente au guichet, design du
+billet, contrôle à l'entrée (scan), couche de paiement abstraite.
+
+| # | Étape | Détail | Statut |
+|---|---|---|:--:|
+| 3.1 | **Espace Billetterie & tableau de bord pro** | Module d'organisation **« Billetterie »** (inscription self-service avec ce seul module ; lien « Vendez vos billets » → inscription présélectionnée). Menu dédié : **Ventes** (tableau de bord) et **Mes événements**. Tableau de bord : recettes, billets vendus (avec **variation** vs période précédente), panier moyen, entrées contrôlées (taux), commandes en attente ; **courbe des recettes** (7 j, 30 j, 3 mois par jour ; 12 mois par mois) ; événements (vendus / capacité, recettes, état en vente / brouillon / terminé) ; **meilleures catégories** ; dernières commandes (en ligne / guichet). Seules les commandes payées comptent. Gestion d'un événement : informations modifiables, catégories, design du billet, ventes, vente au guichet. | ✅ |
+| 3.2 | **Vitrine publique** | **Publication** d'un événement (au moins une catégorie en vente ; adresse lisible stable `/billetterie/mon-evenement`, conservée si on retire puis republie) et **affiche**. **Catalogue** `/billetterie` : événements publiés à venir, recherche (nom, lieu), filtre par type, prix « dès », complet / dernières places. **Page d'événement** : affiche, date, lieu, organisateur, présentation, choix des billets, coordonnées, barre de paiement mobile. Anciens liens par numéro conservés. | ✅ |
+| 3.3 | **Achat en ligne** | Parcours complet : commande → **page de paiement** → retour sur le suivi de commande (e-billets à télécharger, envoi WhatsApp). **Réservation limitée dans le temps** (`PAYMENT_HOLD_MINUTES`, 30 min) : sans paiement, la commande est annulée et les places reviennent en vente (tâche planifiée + nettoyage à l'achat et à la consultation) ; compte à rebours et bouton « Payer » pour reprendre. Paiement refusé → places libérées. **Mode test** (`PAYMENT_GATEWAY=sandbox` + `PAYMENT_SANDBOX=true`, page « Payer / Simuler un refus ») en attendant l'agrégateur ; garde-fou : sans `PAYMENT_SANDBOX`, retour à la validation manuelle. Contrat prêt pour un agrégateur réel (page hébergée + notification serveur à serveur authentifiée, `POST /api/public/payments/{fournisseur}/callback`). | ✅ |
+| 3.4 | **Agrégateur Mobile Money réel** | Driver FlexPay / MaxiCash / CinetPay (selon le compte marchand) : initiation, notification signée, vérification. Régularisation d'un paiement reçu après expiration (journalisé pour l'instant). | ⬜ |
+| 3.5 | **Scan mobile des billets** | Contrôle d'entrée des e-billets depuis l'app mobile (le scan web existe). | ⬜ |
+| 3.6 | **Extraction technique** | Application séparée (`billetterie.signiq…`). Reporté, comme 1.6. | ⏳ |
 
 ---
 

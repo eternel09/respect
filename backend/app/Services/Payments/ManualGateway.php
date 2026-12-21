@@ -17,6 +17,12 @@ class ManualGateway implements PaymentGateway
         return 'manual';
     }
 
+    /** Pas d'expiration : l'organisateur valide le paiement quand il le reçoit. */
+    public function holdMinutes(): ?int
+    {
+        return null;
+    }
+
     public function initiate(TicketOrder $order): PaymentResult
     {
         return new PaymentResult(

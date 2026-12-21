@@ -48,6 +48,10 @@ class OccasionResource extends JsonResource
             'invites_progress'  => \Illuminate\Support\Facades\Cache::get(
                 \App\Http\Controllers\Api\OccasionInvitationController::progressKey($this->id)
             ),
+            // Billetterie autonome : vitrine publique.
+            'slug'              => $this->slug,
+            'published'         => $this->isPublished(),
+            'poster_url'        => $this->posterUrl(),
             'is_expired'        => $this->isExpired(),
             'guests_count'    => $this->whenCounted('guests'),
             'tables_count'    => $this->whenCounted('tables'),

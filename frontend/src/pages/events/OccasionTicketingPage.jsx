@@ -3,6 +3,8 @@ import { useNavigate, useParams } from 'react-router-dom'
 import AdminLayout from '../../components/AdminLayout'
 import Icon from '../../components/ui/Icon'
 import api, { apiErrorMessage } from '../../lib/axios'
+import { TICKETING_TYPES, fmtShortDate, fmtTime, publicEventPath } from '../../lib/ticketing'
+import { StatusPill } from '../ticketing/StatusPill'
 
 const money = (cents, cur = 'CDF') => (cents / 100).toLocaleString('fr-FR') + ' ' + cur
 
@@ -12,8 +14,13 @@ const ORDER_STATUS = {
   cancelled: ['Annulée',    'bg-gray-100 text-gray-500'],
 }
 
-/** Back-office billetterie d'un événement : catégories + suivi des ventes. */
-export default function OccasionTicketingPage() {
+/**
+ * Back-office billetterie d'un événement : vitrine publique (publication,
+ * affiche), catégories, design du billet et suivi des ventes.
+ * `standalone` : affichée dans l'espace Billetterie autonome
+ * (/pro/billetterie/evenements/:id) plutôt que depuis la fiche d'un événement.
+ */
+export default function OccasionTicketingPage({ standalone = false }) {
   const { id } = useParams()
   const navigate = useNavigate()
   const [occasion, setOccasion] = useState(null)
@@ -25,6 +32,12 @@ export default function OccasionTicketingPage() {
   const [deskSale, setDeskSale] = useState(false)
   const [designBusy, setDesignBusy] = useState(false)
   const designRef = useRef(null)
+  const [posterBusy, setPosterBusy] = useState(false)
+  const posterRef = useRef(null)
+  const [publishing, setPublishing] = useState(false)
+  const [editInfo, setEditInfo] = useState(false)
+  const backTo = standalone ? '/pro/billetterie/evenements' : `/events/${id}`
+  const backLabel = standalone ? 'Mes événements' : "Retour à l'événement"
 
   const load = useCallback(() => {
     Promise.all([
@@ -74,13 +87,42 @@ export default function OccasionTicketingPage() {
     finally { setDesignBusy(false) }
   }
 
+  const togglePublish = async () => {
+    const off = occasion?.published
+    if (off && !confirm('Retirer l’événement du catalogue ? Son adresse publique cessera de fonctionner (les billets déjà vendus restent valables).')) return
+    setPublishing(true); setFlash(null)
+    try {
+      const r = await api.post(`/ticketing/events/${id}/${off ? 'unpublish' : 'publish'}`)
+      setFlash({ ok: true, text: r.data.message }); load()
+    } catch (e) { setFlash({ ok: false, text: apiErrorMessage(e, 'Action impossible.') }) }
+    finally { setPublishing(false) }
+  }
+  const uploadPoster = async (file) => {
+    if (posterRef.current) posterRef.current.value = ''
+    if (!file) return
+    setPosterBusy(true); setFlash(null)
+    try {
+      const fd = new FormData(); fd.append('poster', file)
+      const r = await api.post(`/ticketing/events/${id}/poster`, fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+      setFlash({ ok: true, text: r.data.message }); load()
+    } catch (e) { setFlash({ ok: false, text: apiErrorMessage(e, 'Téléversement impossible.') }) }
+    finally { setPosterBusy(false) }
+  }
+  const removePoster = async () => {
+    if (!confirm('Retirer l’affiche de la vitrine ?')) return
+    setPosterBusy(true); setFlash(null)
+    try { const r = await api.delete(`/ticketing/events/${id}/poster`); setFlash({ ok: true, text: r.data.message }); load() }
+    catch (e) { setFlash({ ok: false, text: apiErrorMessage(e, 'Retrait impossible.') }) }
+    finally { setPosterBusy(false) }
+  }
+
   const stats = useMemo(() => {
     const sold = types.reduce((s, t) => s + t.sold, 0)
     const revenue = orders.filter(o => o.status === 'paid').reduce((s, o) => s + o.total_cents, 0)
     return { sold, revenue, cur: types[0]?.currency || 'CDF' }
   }, [types, orders])
 
-  const publicUrl = `${window.location.origin}/billetterie/${id}`
+  const publicUrl = `${window.location.origin}${occasion ? publicEventPath(occasion) : `/billetterie/${id}`}`
   const copyLink = () => { navigator.clipboard?.writeText(publicUrl); setFlash({ ok: true, text: 'Lien public copié.' }) }
 
   if (loading) return <AdminLayout><div className="p-8"><span className="inline-block animate-spin h-6 w-6 border-2 border-brand border-t-transparent rounded-full" /></div></AdminLayout>
@@ -90,8 +132,8 @@ export default function OccasionTicketingPage() {
     return (
       <AdminLayout>
         <div className="p-4 sm:p-6 lg:p-8 max-w-2xl">
-          <button onClick={() => navigate(`/events/${id}`)} className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 mb-4">
-            <Icon name="arrow_back" size={18} />Retour à l'événement
+          <button onClick={() => navigate(backTo)} className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 mb-4">
+            <Icon name="arrow_back" size={18} />{backLabel}
           </button>
           <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm p-8 text-center">
             <div className="text-4xl mb-2">🎟️</div>
@@ -109,15 +151,28 @@ export default function OccasionTicketingPage() {
   return (
     <AdminLayout>
       <div className="p-4 sm:p-6 lg:p-8 max-w-5xl">
-        <button onClick={() => navigate(`/events/${id}`)} className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 mb-4">
-          <Icon name="arrow_back" size={18} />Retour à l'événement
+        <button onClick={() => navigate(backTo)} className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 mb-4">
+          <Icon name="arrow_back" size={18} />{backLabel}
         </button>
 
         <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
-          <div>
-            <h1 className="font-display text-2xl font-medium text-gray-900">Billetterie</h1>
-            <p className="text-gray-500 text-sm">{occasion?.name}</p>
-          </div>
+          {standalone ? (
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="font-display text-2xl font-medium text-gray-900 truncate">{occasion?.name}</h1>
+                {occasion && <StatusPill ev={{ past: occasion.is_expired, published: occasion.published }} />}
+              </div>
+              <p className="text-gray-500 text-sm mt-0.5">
+                {occasion && fmtShortDate(occasion.date)}{occasion?.starts_at ? ` · ${fmtTime(occasion.starts_at)}` : ''}{occasion?.location ? ` · ${occasion.location}` : ''}
+                <button onClick={() => setEditInfo(true)} className="ml-2 text-violet-700 font-medium hover:underline" data-testid="edit-event">Modifier</button>
+              </p>
+            </div>
+          ) : (
+            <div>
+              <h1 className="font-display text-2xl font-medium text-gray-900">Billetterie</h1>
+              <p className="text-gray-500 text-sm">{occasion?.name}</p>
+            </div>
+          )}
           <div className="flex items-center gap-2">
             <button onClick={copyLink} className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand bg-brand/10 hover:bg-brand/20 rounded-xl px-3.5 py-2">
               <Icon name="link" size={18} />Lien public
@@ -135,6 +190,44 @@ export default function OccasionTicketingPage() {
           <Stat label="Billets vendus" value={stats.sold} />
           <Stat label="Recettes (payées)" value={money(stats.revenue, stats.cur)} />
           <Stat label="Commandes" value={orders.length} />
+        </div>
+
+        {/* Vitrine publique : publication + affiche */}
+        <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm mb-6 p-5" data-testid="storefront-card">
+          <div className="flex flex-col sm:flex-row gap-5">
+            <div className="relative w-full sm:w-44 aspect-[4/5] rounded-xl overflow-hidden bg-gradient-to-br from-violet-600 via-fuchsia-600 to-amber-500 flex-shrink-0">
+              {occasion?.poster_url
+                ? <img src={occasion.poster_url} alt="Affiche" className="absolute inset-0 w-full h-full object-cover" />
+                : <div className="absolute inset-0 flex flex-col items-center justify-center text-white/80 text-xs text-center px-3"><Icon name="image" size={30} /><span className="mt-1">Pas d’affiche</span></div>}
+            </div>
+            <div className="flex-1 min-w-0">
+              <h2 className="font-semibold text-gray-900">Vitrine publique</h2>
+              <p className="text-sm text-gray-500 mt-0.5">
+                {occasion?.published
+                  ? <>En vente dans le catalogue, à l’adresse <a href={publicUrl} target="_blank" rel="noreferrer" className="font-medium text-violet-700 hover:underline break-all">{publicUrl.replace(/^https?:\/\//, '')}</a>.</>
+                  : 'Brouillon : l’événement n’apparaît pas dans le catalogue. Ajoutez vos catégories de billets, une affiche, puis publiez.'}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 mt-4">
+                {!occasion?.is_expired && (
+                  <button onClick={togglePublish} disabled={publishing} data-testid="publish-toggle"
+                    className={`inline-flex items-center gap-1.5 text-sm font-semibold rounded-xl px-3.5 py-2 disabled:opacity-60 ${occasion?.published ? 'text-gray-700 bg-gray-100 hover:bg-gray-200' : 'text-white bg-violet-600 hover:bg-violet-700'}`}>
+                    {publishing ? <span className="animate-spin h-4 w-4 border-2 border-current border-t-transparent rounded-full" /> : <Icon name={occasion?.published ? 'visibility_off' : 'rocket_launch'} size={18} />}
+                    {occasion?.published ? 'Retirer du catalogue' : 'Publier'}
+                  </button>
+                )}
+                <input ref={posterRef} type="file" accept="image/*" className="hidden" onChange={e => uploadPoster(e.target.files?.[0])} />
+                <button onClick={() => posterRef.current?.click()} disabled={posterBusy}
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl px-3.5 py-2 disabled:opacity-60">
+                  {posterBusy ? <span className="animate-spin h-4 w-4 border-2 border-gray-500 border-t-transparent rounded-full" /> : <Icon name="add_photo_alternate" size={18} />}
+                  {occasion?.poster_url ? 'Changer l’affiche' : 'Ajouter une affiche'}
+                </button>
+                {occasion?.poster_url && (
+                  <button onClick={removePoster} disabled={posterBusy} className="p-2 text-gray-400 hover:text-red-500" title="Retirer l’affiche"><Icon name="delete" size={18} /></button>
+                )}
+              </div>
+              <p className="text-[11px] text-gray-400 mt-3">Affiche : image verticale (format portrait), JPEG ou PNG.</p>
+            </div>
+          </div>
         </div>
 
         {/* Design du billet */}
@@ -228,6 +321,7 @@ export default function OccasionTicketingPage() {
         </div>
       </div>
 
+      {editInfo && occasion && <EventInfoModal occasion={occasion} onClose={() => setEditInfo(false)} onSaved={(text) => { setEditInfo(false); setFlash({ ok: true, text }); load() }} />}
       {editType && <TypeModal occasionId={id} type={editType} onClose={() => setEditType(null)} onSaved={() => { setEditType(null); load() }} />}
       {deskSale && <DeskSaleModal occasionId={id} types={types.filter(t => t.is_active)} onClose={() => setDeskSale(false)} onSaved={() => { setDeskSale(false); load() }} />}
     </AdminLayout>
@@ -355,5 +449,64 @@ function Modal({ title, children, onClose }) {
         {children}
       </div>
     </div>
+  )
+}
+
+/** Informations de l'événement (espace Billetterie autonome). */
+function EventInfoModal({ occasion, onClose, onSaved }) {
+  const time = occasion.starts_at ? String(occasion.starts_at).slice(11, 16) : ''
+  const [form, setForm] = useState({
+    name: occasion.name || '', type: occasion.type || 'concert', date: occasion.date || '', time,
+    location: occasion.location || '', address: occasion.address || '', description: occasion.description || '',
+  })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState(null)
+  const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+  const cls = 'w-full px-3.5 py-2.5 rounded-xl text-sm bg-white border border-gray-200 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500'
+  const types = TICKETING_TYPES[form.type] ? TICKETING_TYPES : { ...TICKETING_TYPES, [form.type]: form.type }
+
+  const submit = async (e) => {
+    e.preventDefault(); setErr(null); setBusy(true)
+    try {
+      await api.put(`/occasions/${occasion.id}`, {
+        name: form.name.trim(), type: form.type, date: form.date,
+        starts_at: form.time ? `${form.date}T${form.time}` : null,
+        location: form.location.trim() || null, address: form.address.trim() || null,
+        description: form.description.trim() || null,
+      })
+      onSaved('Événement mis à jour.')
+    } catch (e2) { setErr(apiErrorMessage(e2, 'Enregistrement impossible.')); setBusy(false) }
+  }
+
+  return (
+    <Modal title="Modifier l’événement" onClose={onClose}>
+      {err && <div className="mb-3 px-3 py-2 rounded-lg text-sm bg-red-50 text-red-600">{err}</div>}
+      <form onSubmit={submit} className="space-y-3">
+        <div><label className="block text-sm font-medium text-gray-700 mb-1">Nom</label>
+          <input className={cls} value={form.name} onChange={e => set('name', e.target.value)} maxLength={200} /></div>
+        <div className="grid grid-cols-2 gap-3">
+          <div><label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
+            <select className={cls} value={form.type} onChange={e => set('type', e.target.value)}>
+              {Object.entries(types).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select></div>
+          <div><label className="block text-sm font-medium text-gray-700 mb-1">Date</label>
+            <input type="date" className={cls} value={form.date} onChange={e => set('date', e.target.value)} /></div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div><label className="block text-sm font-medium text-gray-700 mb-1">Heure</label>
+            <input type="time" className={cls} value={form.time} onChange={e => set('time', e.target.value)} /></div>
+          <div><label className="block text-sm font-medium text-gray-700 mb-1">Lieu</label>
+            <input className={cls} value={form.location} onChange={e => set('location', e.target.value)} maxLength={200} /></div>
+        </div>
+        <div><label className="block text-sm font-medium text-gray-700 mb-1">Adresse</label>
+          <input className={cls} value={form.address} onChange={e => set('address', e.target.value)} maxLength={255} /></div>
+        <div><label className="block text-sm font-medium text-gray-700 mb-1">Présentation</label>
+          <textarea className={cls} rows={3} value={form.description} onChange={e => set('description', e.target.value)} maxLength={1000} /></div>
+        <div className="flex gap-3 pt-1">
+          <button type="button" onClick={onClose} className="flex-1 py-2.5 rounded-xl text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200">Annuler</button>
+          <button type="submit" disabled={busy} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-60">Enregistrer</button>
+        </div>
+      </form>
+    </Modal>
   )
 }

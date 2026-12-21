@@ -7,9 +7,10 @@ import logoFull from '../assets/logo-full.png'
  * Disparaît en fondu après `duration` ms (ou immédiatement si déjà chargé).
  */
 export default function Splash({ duration = 700 }) {
-  // L'invitation en ligne a sa propre ouverture animée (enveloppe) : pas de
-  // splash de marque par-dessus.
-  const [visible, setVisible] = useState(() => !window.location.pathname.startsWith('/confirmer/'))
+  // Pages publiques sans splash de marque : l'invitation en ligne a sa propre
+  // ouverture animée (enveloppe) ; la billetterie et le paiement doivent
+  // s'afficher sans délai pour l'acheteur.
+  const [visible, setVisible] = useState(() => !/^\/(confirmer|billetterie|paiement)(\/|$)/.test(window.location.pathname))
 
   useEffect(() => {
     const t = setTimeout(() => setVisible(false), duration)

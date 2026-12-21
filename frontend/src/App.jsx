@@ -30,6 +30,10 @@ import OccasionTicketingPage from './pages/events/OccasionTicketingPage'
 import RsvpPage from './pages/events/RsvpPage'
 import BilletteriePage from './pages/events/BilletteriePage'
 import BilletterieOrderPage from './pages/events/BilletterieOrderPage'
+import TicketingCatalogPage from './pages/ticketing/TicketingCatalogPage'
+import SandboxPaymentPage from './pages/ticketing/SandboxPaymentPage'
+import TicketingDashboardPage from './pages/ticketing/TicketingDashboardPage'
+import TicketingEventsPage from './pages/ticketing/TicketingEventsPage'
 import ModulesPage from './pages/admin/ModulesPage'
 import NetworkPage from './pages/admin/NetworkPage'
 import { homeForModules } from './lib/modules'
@@ -71,8 +75,11 @@ export default function App() {
           {/* Confirmation de présence d'un invité (RSVP public + vidéo du couple) */}
           <Route path="/confirmer/:token" element={<RsvpPage />} />
           {/* Billetterie publique : vitrine d'achat + suivi de commande (par jeton) */}
+          <Route path="/billetterie" element={<TicketingCatalogPage />} />
           <Route path="/billetterie/:id" element={<BilletteriePage />} />
           <Route path="/billetterie/commande/:token" element={<BilletterieOrderPage />} />
+          {/* Page de paiement de TEST (simule l'agrégateur ; active seulement en recette) */}
+          <Route path="/paiement/test/:token" element={<SandboxPaymentPage />} />
 
           {/* Plateforme (super-admin) */}
           <Route path="/admin/organizations"  element={<ProtectedRoute><OrganizationsPage /></ProtectedRoute>} />
@@ -98,6 +105,11 @@ export default function App() {
           <Route path="/events"     element={<ProtectedRoute module="occasions"><OccasionsPage /></ProtectedRoute>} />
           <Route path="/events/:id" element={<ProtectedRoute module="occasions"><OccasionDetailPage /></ProtectedRoute>} />
           <Route path="/events/:id/billetterie" element={<ProtectedRoute module="occasions"><OccasionTicketingPage /></ProtectedRoute>} />
+
+          {/* Billetterie autonome — espace pro de l'organisateur */}
+          <Route path="/pro/billetterie" element={<ProtectedRoute module="billetterie"><TicketingDashboardPage /></ProtectedRoute>} />
+          <Route path="/pro/billetterie/evenements" element={<ProtectedRoute module="billetterie"><TicketingEventsPage /></ProtectedRoute>} />
+          <Route path="/pro/billetterie/evenements/:id" element={<ProtectedRoute module="billetterie"><OccasionTicketingPage standalone /></ProtectedRoute>} />
 
           {/* Fallbacks */}
           <Route path="/admin" element={<ProtectedRoute><AdminHome /></ProtectedRoute>} />
