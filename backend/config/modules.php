@@ -30,5 +30,10 @@ return [
             'description' => 'Mariages, galas, cérémonies : plan de salle, invités, invitations QR.',
         ],
 
+        'billetterie' => [
+            'label'       => 'Billetterie',
+            'description' => 'Vendez vos billets en ligne : vitrine publique, paiement, e-billets QR, contrôle à l’entrée et tableau de bord des ventes.',
+        ],
+
     ],
 ];

@@ -33,10 +33,22 @@ export const MODULES = {
       { to: '/events', label: 'Événements', icon: OccasionIcon },
     ],
   },
+  billetterie: {
+    key: 'billetterie',
+    label: 'Billetterie',
+    description: 'Vendez vos billets en ligne : vitrine publique, paiement, e-billets QR, contrôle à l’entrée et tableau de bord des ventes.',
+    color: '#7c3aed',
+    icon: TicketIcon,
+    home: '/pro/billetterie',
+    nav: [
+      { to: '/pro/billetterie', label: 'Ventes', icon: SalesIcon, end: true },
+      { to: '/pro/billetterie/evenements', label: 'Mes événements', icon: TicketIcon },
+    ],
+  },
 }
 
 /** Ordre d'affichage stable (nav + cartes). */
-export const MODULE_ORDER = ['presence', 'occasions']
+export const MODULE_ORDER = ['presence', 'occasions', 'billetterie']
 
 /** Entrées de navigation à plat pour les modules activés. */
 export function navForModules(enabled = []) {
@@ -62,3 +74,5 @@ export function MembersIcon() { return <Icon name="groups" /> }
 export function RegIcon() { return <Icon name="event" /> }
 export function OccasionIcon() { return <Icon name="celebration" /> }
 export function PresenceIcon() { return <Icon name="fact_check" /> }
+export function TicketIcon() { return <Icon name="confirmation_number" /> }
+export function SalesIcon() { return <Icon name="monitoring" /> }

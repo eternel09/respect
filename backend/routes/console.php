@@ -25,3 +25,9 @@ Schedule::command('occasions:send-day-reminders')
     ->between(config('occasions.day_reminder.at'), config('occasions.day_reminder.until'))
     ->timezone(config('occasions.day_reminder.timezone'))
     ->withoutOverlapping(180);
+
+// Billetterie : annule les commandes payables en ligne dont la réservation a
+// expiré sans paiement → leurs places reviennent en vente.
+Schedule::command('tickets:expire-orders')
+    ->everyFiveMinutes()
+    ->withoutOverlapping();

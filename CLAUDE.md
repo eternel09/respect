@@ -43,7 +43,7 @@ respect/
 - **Rôles** : `super_admin` (plateforme), `admin` (organisation),
   `secretaire` (back-office), `scanner` (terrain/mobile). Contrôle d'accès via
   le middleware `EnsureUserRole` — usage `->middleware('role:admin,scanner')`.
-- **Modules** : chaque organisation active des modules (`presence`, `occasions`).
+- **Modules** : chaque organisation active des modules (`presence`, `occasions`, `billetterie`).
   Le routage frontend est conditionné aux modules actifs.
 - **Réseau** : une organisation « mère » provisionne des sous-organisations
   (`parent_id`), les invite via un lien d'auto-inscription (`network_invite_token`)

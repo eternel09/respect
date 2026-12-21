@@ -15,13 +15,14 @@ class TicketOrder extends Model
         'organization_id', 'occasion_id', 'reference', 'token',
         'buyer_name', 'buyer_email', 'buyer_phone',
         'status', 'currency', 'total_cents',
-        'payment_provider', 'payment_reference', 'paid_at', 'created_by',
+        'payment_provider', 'payment_reference', 'paid_at', 'expires_at', 'created_by',
         'tickets_delivered_at',
     ];
 
     protected $casts = [
         'total_cents'          => 'integer',
         'paid_at'              => 'datetime',
+        'expires_at'           => 'datetime',
         'tickets_delivered_at' => 'datetime',
     ];
 

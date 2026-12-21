@@ -65,10 +65,11 @@ export default function Sidebar({ mobileOpen = false, onClose = () => {} }) {
 
         {/* Nav */}
         <nav className="flex-1 px-3 py-2 space-y-1 overflow-y-auto">
-          {links.map(({ to, label, icon: LinkIcon }) => (
+          {links.map(({ to, label, icon: LinkIcon, end }) => (
             <NavLink
               key={to}
               to={to}
+              end={!!end}
               onClick={onClose}
               className={({ isActive }) =>
                 `group relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${

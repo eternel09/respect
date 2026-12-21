@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { motion } from 'motion/react'
 import { useAuth } from '../../context/AuthContext'
 import { MODULES, MODULE_ORDER, homeForModules } from '../../lib/modules'
@@ -19,7 +19,12 @@ export default function RegisterPage() {
   const [form, setForm] = useState({
     organization_name: '', name: '', email: '', password: '', password_confirmation: '',
   })
-  const [modules, setModules] = useState(['presence'])
+  // ?module=billetterie (lien « Vendez vos billets » de la vitrine) : présélection.
+  const [params] = useSearchParams()
+  const [modules, setModules] = useState(() => {
+    const wanted = params.get('module')
+    return wanted && MODULES[wanted] ? [wanted] : ['presence']
+  })
   const [error, setError]     = useState(null)
   const [loading, setLoading] = useState(false)
   const { register }          = useAuth()
@@ -156,14 +161,14 @@ export default function RegisterPage() {
                 <div className="space-y-2.5">
                   {MODULE_ORDER.map((key) => {
                     const m = MODULES[key]
-                    const Icon = m.icon
+                    const ModIcon = m.icon
                     const on = modules.includes(key)
                     return (
                       <button type="button" key={key} onClick={() => toggleModule(key)}
                         className={`w-full flex items-center gap-3 text-left p-3 rounded-xl border transition-colors ${on ? 'border-transparent' : 'border-gray-200 hover:bg-white'}`}
                         style={on ? { background: m.color + '11', boxShadow: `0 0 0 2px ${m.color}` } : {}}>
                         <span className="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-white" style={{ background: m.color }}>
-                          {Icon ? <Icon /> : null}
+                          {ModIcon ? <ModIcon /> : null}
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-semibold text-gray-900">{m.label}</span>

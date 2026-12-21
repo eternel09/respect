@@ -58,6 +58,7 @@ class Occasion extends Model
         'ends_at'            => 'datetime',
         'invites_sending_at' => 'datetime',
         'features'           => 'array',
+        'published_at'       => 'datetime',
         'day_reminder'       => 'boolean',
         'invitation_theme'   => 'array',
         'invitation_content' => 'array',
@@ -351,6 +352,47 @@ class Occasion extends Model
     }
 
     /** Passé (la fin, sinon la date, est dépassée) → plus scannable. */
+    /** Affiche de l'événement (vitrine publique de la billetterie), ou null. */
+    public function posterUrl(): ?string
+    {
+        return $this->poster_path ? Storage::disk('public')->url($this->poster_path) : null;
+    }
+
+    /** Publié dans le catalogue public de la billetterie ? */
+    public function isPublished(): bool
+    {
+        return $this->published_at !== null;
+    }
+
+    /**
+     * Adresse lisible de la vitrine (« concert-fally-ipupa-2026 ») : posée à la
+     * première publication, puis stable (les liens partagés restent valables).
+     */
+    public function ensureSlug(): string
+    {
+        if ($this->slug) {
+            return $this->slug;
+        }
+        $base = \Illuminate\Support\Str::slug($this->name) ?: 'evenement';
+        $base = substr($base, 0, 100);
+        $slug = $base;
+        $i = 2;
+        while (static::withoutGlobalScopes()->where('slug', $slug)->whereKeyNot($this->id)->exists()) {
+            $slug = "{$base}-{$i}";
+            $i++;
+        }
+        $this->slug = $slug;
+
+        return $slug;
+    }
+
+    /** Événements en vente dans le catalogue public : publiés, billetterie active, pas encore passés. */
+    public function scopeOnSale($query)
+    {
+        return $query->whereNotNull('published_at')
+            ->whereDate('date', '>=', now()->toDateString());
+    }
+
     public function isExpired(): bool
     {
         $end = $this->ends_at ?? $this->date?->endOfDay();

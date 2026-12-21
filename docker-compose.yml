@@ -59,6 +59,11 @@ x-backend-env: &backend-env
   WHATSAPP_SERVICE_URL: http://whatsapp:3001
   WHATSAPP_SERVICE_KEY: ${WHATSAPP_SERVICE_KEY}
   PAYMENT_GATEWAY: ${PAYMENT_GATEWAY:-manual}
+  # Paiement en ligne SIMULÉ (recette uniquement) : avec PAYMENT_GATEWAY=sandbox,
+  # n'est actif que si PAYMENT_SANDBOX=true. Ne jamais activer en production réelle.
+  PAYMENT_SANDBOX: ${PAYMENT_SANDBOX:-false}
+  # Minutes de réservation d'une commande payable en ligne en attente de paiement.
+  PAYMENT_HOLD_MINUTES: ${PAYMENT_HOLD_MINUTES:-30}
   # Expiration de session par inactivité (minutes) → reconnexion ensuite.
   SANCTUM_IDLE_TIMEOUT: ${SANCTUM_IDLE_TIMEOUT:-10}
   # Jeton GitHub lecture seule (Contents: read) pour distribuer l'APK

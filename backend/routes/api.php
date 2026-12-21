@@ -79,6 +79,15 @@ Route::post('/public/occasions/{occasion}/orders', [\App\Http\Controllers\Api\Ti
 Route::get('/public/orders/{token}', [\App\Http\Controllers\Api\TicketOrderController::class, 'showPublic'])->middleware('throttle:60,1');
 Route::get('/download/orders/{token}/tickets', [\App\Http\Controllers\Api\TicketExportController::class, 'orderTickets']);
 
+// Billetterie autonome — catalogue public, page d'un événement (adresse lisible
+// ou numéro), achat ; retours de paiement (agrégateur ; page de test).
+Route::get('/public/ticketing/events', [\App\Http\Controllers\Api\PublicTicketingController::class, 'index'])->middleware('throttle:60,1');
+Route::get('/public/ticketing/events/{key}', [\App\Http\Controllers\Api\PublicTicketingController::class, 'show'])->middleware('throttle:60,1');
+Route::post('/public/ticketing/events/{key}/orders', [\App\Http\Controllers\Api\PublicTicketingController::class, 'order'])->middleware('throttle:20,1');
+Route::post('/public/payments/{provider}/callback', [\App\Http\Controllers\Api\PaymentController::class, 'callback'])->middleware('throttle:120,1');
+Route::get('/public/payments/sandbox/{token}', [\App\Http\Controllers\Api\PaymentController::class, 'sandboxShow'])->middleware('throttle:60,1');
+Route::post('/public/payments/sandbox/{token}', [\App\Http\Controllers\Api\PaymentController::class, 'sandboxComplete'])->middleware('throttle:20,1');
+
 // Protected routes (authenticated)
 // ConfineEventAgent confine les « agents d'événement » (users.occasion_id défini)
 // à leur seul événement ; sans effet sur les utilisateurs d'organisation.
@@ -247,6 +256,14 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\ConfineEventAgent::class
         Route::post('/occasions/{occasion}/send-invitations', [OccasionInvitationController::class, 'sendAll']);
         Route::post('/occasions/{occasion}/stop-invitations', [OccasionInvitationController::class, 'stopAll']);
         Route::post('/guests/{guest}/invite', [OccasionInvitationController::class, 'sendOne']);
+
+        // ── Billetterie autonome : tableau de bord pro et publication ─────
+        Route::get('/ticketing/dashboard', [\App\Http\Controllers\Api\TicketingDashboardController::class, 'index']);
+        Route::get('/ticketing/events', [\App\Http\Controllers\Api\TicketingDashboardController::class, 'events']);
+        Route::post('/ticketing/events/{occasion}/publish', [\App\Http\Controllers\Api\TicketingEventController::class, 'publish']);
+        Route::post('/ticketing/events/{occasion}/unpublish', [\App\Http\Controllers\Api\TicketingEventController::class, 'unpublish']);
+        Route::post('/ticketing/events/{occasion}/poster', [\App\Http\Controllers\Api\TicketingEventController::class, 'uploadPoster']);
+        Route::delete('/ticketing/events/{occasion}/poster', [\App\Http\Controllers\Api\TicketingEventController::class, 'removePoster']);
 
         // ── Billetterie en ligne (organisateur) ──────────────────────────
         Route::get('/occasions/{occasion}/ticket-types', [\App\Http\Controllers\Api\TicketTypeController::class, 'index']);

@@ -7,6 +7,8 @@ use App\Models\Occasion;
 use App\Models\Ticket;
 use App\Models\TicketOrder;
 use App\Models\TicketType;
+use App\Services\Payments\PaymentGateway;
+use App\Services\Payments\PaymentResult;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -91,6 +93,55 @@ class TicketOrderService
         });
     }
 
+    /**
+     * Achat en ligne : libère d'abord les réservations expirées de l'événement
+     * (places de nouveau en vente), crée la commande, puis démarre le paiement
+     * auprès de la passerelle. Une passerelle à expiration (paiement en ligne)
+     * fixe `expires_at` : sans paiement d'ici là, la commande est annulée.
+     *
+     * @return array{0: TicketOrder, 1: PaymentResult}
+     */
+    public function checkout(Occasion $occasion, array $buyer, array $items, PaymentGateway $gateway): array
+    {
+        $this->expireStale($occasion->id);
+
+        $order = $this->create($occasion, $buyer, $items);
+        $result = $gateway->initiate($order);
+        $hold = $gateway->holdMinutes();
+
+        $order->update([
+            'payment_provider'  => $result->provider,
+            'payment_reference' => $result->reference,
+            'expires_at'        => $result->status === 'paid' || $hold === null ? null : now()->addMinutes($hold),
+        ]);
+        if ($result->status === 'paid') {
+            $this->markPaid($order, $result->provider, $result->reference);
+        }
+
+        return [$order->fresh('tickets'), $result];
+    }
+
+    /**
+     * Annule les commandes en attente dont la réservation a expiré (paiement
+     * en ligne jamais finalisé) : leurs places reviennent en vente.
+     * Retourne le nombre de commandes annulées.
+     */
+    public function expireStale(?int $occasionId = null): int
+    {
+        $stale = TicketOrder::withoutGlobalScopes()
+            ->where('status', 'pending')
+            ->whereNotNull('expires_at')
+            ->where('expires_at', '<', now())
+            ->when($occasionId, fn ($q) => $q->where('occasion_id', $occasionId))
+            ->get();
+
+        foreach ($stale as $order) {
+            $this->cancel($order);
+        }
+
+        return $stale->count();
+    }
+
     /** Confirme le paiement : la commande passe « payée », les billets deviennent valables. */
     public function markPaid(TicketOrder $order, ?string $provider = null, ?string $reference = null): TicketOrder
     {
@@ -104,6 +155,7 @@ class TicketOrderService
         $order->update([
             'status'            => 'paid',
             'paid_at'           => now(),
+            'expires_at'        => null,
             'payment_provider'  => $provider ?? $order->payment_provider,
             'payment_reference' => $reference ?? $order->payment_reference,
         ]);

@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\TicketOrderResource;
 use App\Models\Occasion;
 use App\Models\TicketOrder;
+use App\Services\Payments\HostedCheckout;
 use App\Services\Payments\PaymentManager;
+use App\Services\Payments\PaymentResult;
 use App\Services\TicketOrderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -53,36 +55,61 @@ class TicketOrderController extends Controller
     {
         abort_if($occasion->isExpired(), 422, 'La billetterie de cet événement est fermée.');
 
-        [$buyer, $items] = $this->validatedOrder($request);
+        [$buyer, $items] = self::validateOrder($request);
 
-        $order  = $this->orders->create($occasion, $buyer, $items);
-        $result = $payments->gateway()->initiate($order);
+        return self::checkoutResponse(...$this->orders->checkout($occasion, $buyer, $items, $payments->gateway()));
+    }
 
-        $order->update([
-            'payment_provider'  => $result->provider,
-            'payment_reference' => $result->reference,
-        ]);
-        if ($result->status === 'paid') {
-            $this->orders->markPaid($order, $result->provider, $result->reference);
-        }
-
+    /** Réponse commune d'un achat en ligne (commande + consigne de paiement). */
+    public static function checkoutResponse(TicketOrder $order, PaymentResult $result): JsonResponse
+    {
         return response()->json([
-            'order'   => new TicketOrderResource($order->fresh('tickets')),
+            'order'   => new TicketOrderResource($order),
             'payment' => [
                 'status'       => $result->status,
                 'instructions' => $result->instructions,
                 'redirect_url' => $result->redirectUrl,
+                'expires_at'   => $order->expires_at?->toIso8601String(),
             ],
         ], 201);
     }
 
-    /** Suivi public d'une commande par son jeton (statut + billets). */
-    public function showPublic(string $token): JsonResponse
+    /**
+     * Suivi public d'une commande par son jeton : statut, billets, événement,
+     * et — tant qu'elle attend un paiement en ligne — le lien pour le reprendre.
+     */
+    public function showPublic(string $token, PaymentManager $payments): JsonResponse
     {
-        $order = TicketOrder::where('token', $token)->with('tickets')->first();
+        $order = TicketOrder::where('token', $token)->with('tickets', 'occasion')->first();
         abort_unless($order, 404, 'Commande introuvable.');
 
-        return response()->json(['order' => new TicketOrderResource($order)]);
+        // Réservation expirée mais pas encore nettoyée : on l'annule ici.
+        if ($order->status === 'pending' && $order->expires_at && $order->expires_at->isPast()) {
+            $this->orders->cancel($order);
+            $order->refresh()->load('tickets', 'occasion');
+        }
+
+        $gateway = $order->status === 'pending' ? $payments->forProvider($order->payment_provider) : null;
+        $occasion = $order->occasion;
+
+        return response()->json([
+            'order'    => new TicketOrderResource($order),
+            'occasion' => $occasion ? [
+                'name'      => $occasion->name,
+                'date'      => $occasion->date->toDateString(),
+                'starts_at' => $occasion->starts_at?->toIso8601String(),
+                'location'  => $occasion->location,
+                'address'   => $occasion->address,
+                'slug'      => $occasion->isPublished() ? $occasion->slug : null,
+                'poster_url' => $occasion->posterUrl(),
+            ] : null,
+            'payment'  => [
+                'online'       => $gateway instanceof HostedCheckout,
+                'checkout_url' => $gateway instanceof HostedCheckout ? $gateway->checkoutUrl($order) : null,
+                'expires_at'   => $order->expires_at?->toIso8601String(),
+                'test_mode'    => $order->payment_provider === 'sandbox',
+            ],
+        ]);
     }
 
     // ── Organisateur ────────────────────────────────────────────
@@ -106,7 +133,7 @@ class TicketOrderController extends Controller
     {
         abort_if($occasion->organization_id !== $request->user()->organization_id, 404);
 
-        [$buyer, $items] = $this->validatedOrder($request);
+        [$buyer, $items] = self::validateOrder($request);
 
         $order = $this->orders->create($occasion, $buyer, $items, $request->user()->id);
         $this->orders->markPaid($order, 'manual');
@@ -140,7 +167,7 @@ class TicketOrderController extends Controller
     }
 
     /** Valide le corps de la requête et renvoie [buyer[], items[]]. */
-    private function validatedOrder(Request $request): array
+    public static function validateOrder(Request $request): array
     {
         $data = $request->validate([
             'buyer_name'  => ['required', 'string', 'max:120'],
@@ -151,6 +178,11 @@ class TicketOrderController extends Controller
             'items.*.quantity'        => ['required', 'integer', 'min:1', 'max:50'],
             'items.*.holder_names'    => ['nullable', 'array'],
             'items.*.holder_names.*'  => ['nullable', 'string', 'max:120'],
+        ], [
+            'buyer_name.required'  => 'Indiquez votre nom.',
+            'buyer_email.email'    => 'Adresse e-mail invalide.',
+            'items.required'       => 'Sélectionnez au moins un billet.',
+            'items.*.quantity.max' => '50 billets maximum par catégorie et par commande.',
         ]);
 
         $buyer = [
